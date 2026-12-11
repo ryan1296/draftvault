@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "draftvault"
+version = "0.1.0"
+description = "Local rolling version history for Office files and PDFs, including unsaved work."
+requires-python = ">=3.10"
+dependencies = ["cryptography>=41"]
+
+[project.optional-dependencies]
+windows = ["pywin32>=306"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+draftvault = "draftvault.cli:main"
+
+[tool.setuptools]
+packages = ["draftvault"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
