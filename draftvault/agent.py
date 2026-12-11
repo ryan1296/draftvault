@@ -53,6 +53,7 @@ class Agent:
     office: OfficeProvider | None = None
     clock: Callable[[], float] = time.time
     jobs: list[_Job] = field(default_factory=list)
+    close_watcher: object | None = None
 
     def __post_init__(self) -> None:
         self.scanner = Scanner(self.cfg, self.vault, clock=self.clock)
@@ -72,6 +73,14 @@ class Agent:
                 self.snapshotter = ComSnapshotter(self.vault, provider,
                                                   self.cfg.com_min_interval_per_doc_s, clock=self.clock)
                 self.jobs.append(_Job("com", self.cfg.com_interval_s, self.snapshotter.sweep))
+            if self.cfg.close_hook_enabled and IS_WINDOWS and provider is not None:
+                try:
+                    from .close_hook import BeforeCloseHandler, Win32CloseWatcher
+                    self.close_watcher = Win32CloseWatcher(
+                        BeforeCloseHandler(self.vault, clock=self.clock), provider)  # type: ignore[arg-type]
+                    self.jobs.append(_Job("close_hooks", self.cfg.com_interval_s, self.close_watcher.attach))
+                except Exception as exc:
+                    log.warning("Close hooks disabled: %s", exc)
         self.jobs.append(_Job("retention", self.cfg.retention_interval_s, self.prune))
 
     def _scan(self):
@@ -110,7 +119,15 @@ class Agent:
     def run_forever(self, stop: threading.Event | None = None, tick: float = 1.0) -> None:
         stop = stop or threading.Event()
         log.info("DraftVault agent started; watching %s", ", ".join(self.cfg.watch_dirs))
+        pump = getattr(self.close_watcher, "pump", None)
         while not stop.is_set():
             self.run_due()
-            stop.wait(tick)
+            if pump is None:
+                stop.wait(tick)
+                continue
+            # Close events only arrive while we pump COM messages, so pump in short slices.
+            end = time.monotonic() + tick
+            while not stop.is_set() and time.monotonic() < end:
+                pump()
+                stop.wait(0.05)
         log.info("DraftVault agent stopped")

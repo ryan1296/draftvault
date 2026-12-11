@@ -188,8 +188,47 @@ class _WordDoc:
         return flat_opc_to_docx(flat), ".docx"
 
 
+EXCEL_EXTS = (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv")
+
+
+def distinct_apps(apps: Iterable[object], key: Callable[[object], object]) -> list[object]:
+    """Deduplicate Application objects (several ROT entries can point at one instance)."""
+    out, seen = [], set()
+    for app in apps:
+        if app is None:
+            continue
+        try:
+            k = key(app)
+        except Exception:
+            continue
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(app)
+    return out
+
+
+def distinct_docs(docs: Iterable[OpenDocument]) -> list[OpenDocument]:
+    out, seen = [], set()
+    for d in docs:
+        try:
+            k = (d.app, d.full_name)
+        except Exception:
+            continue
+        if k not in seen:
+            seen.add(k)
+            out.append(d)
+    return out
+
+
 class Win32OfficeProvider:
-    """Enumerates running Excel, Word and PowerPoint via the Running Object Table."""
+    """Enumerates running Excel, Word and PowerPoint.
+
+    GetActiveObject only returns the first registered instance of each app. For Excel, which
+    users often run as several instances, we also walk the Running Object Table: each saved
+    workbook registers a file moniker there, and its .Application leads to its instance.
+    Never-saved workbooks in a second instance are still missed (no moniker) [U].
+    """
 
     def __init__(self) -> None:
         if not IS_WINDOWS:
@@ -204,18 +243,41 @@ class Win32OfficeProvider:
         except Exception:
             return None
 
+    def _rot_excel_apps(self) -> list[object]:
+        import pythoncom
+        import win32com.client
+        apps = []
+        try:
+            rot = pythoncom.GetRunningObjectTable()
+            ctx = pythoncom.CreateBindCtx(0)
+            for moniker in rot:
+                try:
+                    name = moniker.GetDisplayName(ctx, None)
+                    if not name.lower().endswith(EXCEL_EXTS):
+                        continue
+                    unk = rot.GetObject(moniker)
+                    obj = win32com.client.Dispatch(unk.QueryInterface(pythoncom.IID_IDispatch))
+                    apps.append(obj.Application)
+                except Exception:
+                    continue
+        except Exception as exc:
+            log.debug("ROT walk failed: %s", exc)
+        return apps
+
+    def excel_apps(self) -> list[object]:
+        return distinct_apps([self._app("Excel.Application"), *self._rot_excel_apps()],
+                             key=lambda a: int(a.Hwnd))
+
     def documents(self) -> Iterable[OpenDocument]:
         import pythoncom
         pythoncom.CoInitialize()
-        xl = self._app("Excel.Application")
-        if xl is not None:
-            for wb in xl.Workbooks:
-                yield _ExcelDoc(wb)
+        docs: list[OpenDocument] = []
+        for xl in self.excel_apps():
+            docs.extend(_ExcelDoc(wb) for wb in xl.Workbooks)
         wd = self._app("Word.Application")
         if wd is not None:
-            for d in wd.Documents:
-                yield _WordDoc(d)
+            docs.extend(_WordDoc(d) for d in wd.Documents)
         pp = self._app("PowerPoint.Application")
         if pp is not None:
-            for p in pp.Presentations:
-                yield _PowerPointDoc(p)
+            docs.extend(_PowerPointDoc(p) for p in pp.Presentations)
+        return distinct_docs(docs)

@@ -75,6 +75,7 @@ class Config:
     com_snapshot_enabled: bool = True
     com_interval_s: float = 120.0
     com_min_interval_per_doc_s: float = 300.0
+    close_hook_enabled: bool = True
     retention_interval_s: float = 900.0
     encrypt: bool = True
 
