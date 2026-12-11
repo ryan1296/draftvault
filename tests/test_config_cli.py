@@ -25,6 +25,13 @@ def test_policy_beats_file(tmp_path):
     assert cfg.watch_dirs == [r"C:\a", r"C:\b"]
 
 
+def test_env_vars_expanded(monkeypatch):
+    monkeypatch.setenv("DV_TEST_HOME", "/srv/u")
+    cfg = load_config(None, policy_reader=lambda: {"watch_dirs": "$DV_TEST_HOME/Desktop",
+                                                   "vault_dir": "${DV_TEST_HOME}/vault"})
+    assert cfg.watch_dirs == ["/srv/u/Desktop"] and cfg.vault_dir == "/srv/u/vault"
+
+
 def test_unknown_key_rejected():
     with pytest.raises(ValueError):
         apply_overrides(Config(), {"bogus": 1})

@@ -133,4 +133,11 @@ def load_config(
         from .platform_win import read_policy  # local import keeps Linux tests simple
         policy_reader = read_policy
     apply_overrides(cfg, policy_reader() or {}, "policy")
+    return expand_paths(cfg)
+
+
+def expand_paths(cfg: Config) -> Config:
+    """Expand %USERPROFILE% / $HOME style variables in path settings."""
+    cfg.watch_dirs = [os.path.expanduser(os.path.expandvars(d)) for d in cfg.watch_dirs]
+    cfg.vault_dir = os.path.expanduser(os.path.expandvars(cfg.vault_dir))
     return cfg

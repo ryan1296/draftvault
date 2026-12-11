@@ -1,0 +1,13 @@
+Windows Registry Editor Version 5.00
+
+; Example admin policy. Deploy via GPO Preferences or Intune (custom OMA-URI / remediation script).
+; Machine policy (HKLM) overrides user policy (HKCU), which overrides the JSON config file.
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\DraftVault]
+"max_age_days"="14"
+"max_total_bytes"="5GB"
+"max_file_bytes"="200MB"
+"watch_dirs"="%USERPROFILE%\\Desktop;%USERPROFILE%\\Documents;%USERPROFILE%\\Downloads"
+"exclude_globs"="*\\HR\\*;*\\Legal Hold\\*"
+"com_snapshot_enabled"="1"
+"autorecover_enabled"="1"
+"encrypt"="1"
