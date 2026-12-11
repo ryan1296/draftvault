@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>DraftVault</displayName>
+  <description>Local version history for Office files and PDFs.</description>
+  <resources>
+    <stringTable>
+      <string id="DraftVault">DraftVault</string>
+      <string id="On">On</string>
+      <string id="Off">Off</string>
+      <string id="Retention">Retention limits</string>
+      <string id="Retention_Help">How long versions are kept and how much disk the vault may use. Sizes accept KB, MB or GB (for example 5GB). The newest copy of each file is kept past the age limit unless the size cap forces it out.</string>
+      <string id="Folders">Watched folders and exclusions</string>
+      <string id="Folders_Help">Folders to watch, separated by semicolons. Environment variables such as %USERPROFILE% are expanded. Exclusions are path patterns such as *\HR\*. Extensions are a semicolon list such as .xlsx;.docx;.pdf.</string>
+      <string id="UnsavedCapture">Unsaved work capture</string>
+      <string id="UnsavedCapture_Help">AutoRecover harvesting copies Office's own recovery files. Snapshots copy open documents that have unsaved changes every few minutes. The close hook copies a document with unsaved changes at the moment it is closed, so a "Don't Save" click loses nothing.</string>
+      <string id="Encryption">Encrypt the vault</string>
+      <string id="Encryption_Help">Encrypts stored versions with AES-256, with the key bound to the Windows user through DPAPI. Turning this off is not recommended.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="Retention">
+        <textBox refId="MaxAgeDays"><label>Maximum age in days:</label><defaultValue>14</defaultValue></textBox>
+        <textBox refId="MaxTotal"><label>Maximum vault size:</label><defaultValue>5GB</defaultValue></textBox>
+        <textBox refId="MaxFile"><label>Largest single file captured:</label><defaultValue>200MB</defaultValue></textBox>
+      </presentation>
+      <presentation id="Folders">
+        <textBox refId="WatchDirs"><label>Watched folders:</label><defaultValue>%USERPROFILE%\Desktop;%USERPROFILE%\Documents;%USERPROFILE%\Downloads</defaultValue></textBox>
+        <textBox refId="ExcludeGlobs"><label>Excluded path patterns:</label></textBox>
+        <textBox refId="Extensions"><label>File extensions:</label></textBox>
+      </presentation>
+      <presentation id="UnsavedCapture">
+        <dropdownList refId="AutoRecover" defaultItem="0">Harvest AutoRecover files</dropdownList>
+        <dropdownList refId="ComSnapshots" defaultItem="0">Snapshot open unsaved documents</dropdownList>
+        <dropdownList refId="CloseHook" defaultItem="0">Capture documents as they close</dropdownList>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

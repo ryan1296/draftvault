@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Writes REG_SZ values under Software\Policies\DraftVault, which draftvault/config.py reads.
+     Copy to C:\Windows\PolicyDefinitions (or the Central Store) with en-US\DraftVault.adml. -->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0" schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="draftvault" namespace="DraftVault.Policies" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <categories>
+    <category name="DraftVault" displayName="$(string.DraftVault)" />
+  </categories>
+  <policies>
+    <policy name="Retention" class="Both" displayName="$(string.Retention)" explainText="$(string.Retention_Help)"
+            key="Software\Policies\DraftVault" presentation="$(presentation.Retention)">
+      <parentCategory ref="DraftVault" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="MaxAgeDays" valueName="max_age_days" required="true" />
+        <text id="MaxTotal" valueName="max_total_bytes" required="true" />
+        <text id="MaxFile" valueName="max_file_bytes" required="true" />
+      </elements>
+    </policy>
+    <policy name="Folders" class="Both" displayName="$(string.Folders)" explainText="$(string.Folders_Help)"
+            key="Software\Policies\DraftVault" presentation="$(presentation.Folders)">
+      <parentCategory ref="DraftVault" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="WatchDirs" valueName="watch_dirs" expandable="true" maxLength="2048" />
+        <text id="ExcludeGlobs" valueName="exclude_globs" maxLength="2048" />
+        <text id="Extensions" valueName="extensions" maxLength="1024" />
+      </elements>
+    </policy>
+    <policy name="UnsavedCapture" class="Both" displayName="$(string.UnsavedCapture)" explainText="$(string.UnsavedCapture_Help)"
+            key="Software\Policies\DraftVault" presentation="$(presentation.UnsavedCapture)">
+      <parentCategory ref="DraftVault" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <enum id="AutoRecover" valueName="autorecover_enabled">
+          <item displayName="$(string.On)"><value><string>1</string></value></item>
+          <item displayName="$(string.Off)"><value><string>0</string></value></item>
+        </enum>
+        <enum id="ComSnapshots" valueName="com_snapshot_enabled">
+          <item displayName="$(string.On)"><value><string>1</string></value></item>
+          <item displayName="$(string.Off)"><value><string>0</string></value></item>
+        </enum>
+        <enum id="CloseHook" valueName="close_hook_enabled">
+          <item displayName="$(string.On)"><value><string>1</string></value></item>
+          <item displayName="$(string.Off)"><value><string>0</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="Encryption" class="Both" displayName="$(string.Encryption)" explainText="$(string.Encryption_Help)"
+            key="Software\Policies\DraftVault" valueName="encrypt">
+      <parentCategory ref="DraftVault" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><string>1</string></enabledValue>
+      <disabledValue><string>0</string></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>

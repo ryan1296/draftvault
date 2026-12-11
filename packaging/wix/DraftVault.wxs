@@ -1,0 +1,46 @@
+<!-- WiX Toolset v4 per-user MSI. Build on Windows:
+       dotnet tool install (global) wix, see README for exact flags
+       wix build packaging\wix\DraftVault.wxs -d BinDir=dist -o dist\DraftVault.msi
+     Installs to %LOCALAPPDATA%\Programs\DraftVault, starts the agent at logon via the HKCU Run
+     key, no admin rights needed. For Intune: wrap with IntuneWinAppUtil, install command
+     msiexec /i DraftVault.msi /qn. Sign the exe and MSI before shipping. UNTESTED: not built yet. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="DraftVault" Manufacturer="DraftVault" Version="0.1.0"
+           UpgradeCode="6F3D2B1A-8C4E-4E7B-9A51-2D7C0E5B9F31" Scope="perUser" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of DraftVault is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="DraftVault" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="AgentExe">
+        <File Id="DraftVaultExe" Source="$(var.BinDir)\draftvault.exe" />
+        <RegistryValue Root="HKCU" Key="Software\DraftVault" Name="InstallDir" Type="string"
+                       Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="DraftVault" Type="string" Value="&quot;[INSTALLFOLDER]draftvault.exe&quot; run" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+      </Component>
+      <Component Id="CliExe">
+        <File Id="DraftVaultCliExe" Source="$(var.BinDir)\draftvault-cli.exe" />
+        <RegistryValue Root="HKCU" Key="Software\DraftVault" Name="Cli" Type="string"
+                       Value="[INSTALLFOLDER]draftvault-cli.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Start the agent right after install so users don't wait for the next logon. -->
+    <CustomAction Id="StartAgent" FileRef="DraftVaultExe" ExeCommand="run" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="StartAgent" After="InstallFinalize" Condition="NOT Installed" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+  </Package>
+</Wix>

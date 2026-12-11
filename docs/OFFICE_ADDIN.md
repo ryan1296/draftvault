@@ -30,10 +30,14 @@ Tested here: dirty/clean filtering, per-doc interval, busy retry, dedup, provide
 5. Protected View / IRM-protected docs: expect failures; confirm they're skipped cleanly.
 6. Agent must run in the user's session at medium integrity. If Office runs elevated, COM attach fails.
 
-## Layer 3: catching the "Don't Save" click itself (designed, phase 2)
-Layers 1 and 2 bound loss to the last COM snapshot (up to ~5 min). Zero loss needs an in-process hook.
+## Layer 3: catching the "Don't Save" click itself (built, `draftvault/close_hook.py`, unverified)
+The agent subscribes to `WorkbookBeforeClose`, `DocumentBeforeClose` and `PresentationBeforeClose` through COM events from outside Office (pywin32 `WithEvents`), so no add-in is installed. When one fires on a dirty document, it takes the same side copy as Layer 2 before the save prompt appears. The agent loop pumps COM messages every 50 ms so callbacks arrive. Event handling is tested here with fakes; whether Office allows the copy call from inside the callback is the top item on the Windows test plan **[U]**. If it doesn't, the add-in options below are the fallback.
 
-**Option A, VSTO add-in (C#), recommended for the paid tier.**
+Layer 2 also now walks the Running Object Table, so saved workbooks in a second Excel instance are covered. Never-saved workbooks in a second instance still aren't **[U]**.
+
+### Fallback if out-of-process events don't work
+
+**Option A, VSTO add-in (C#).**
 - Word `Application.DocumentBeforeClose`, Excel `WorkbookBeforeClose`, PowerPoint `PresentationBeforeClose` fire before the save prompt.
 - If the doc is dirty, take the same side copy as Layer 2 (SaveCopyAs / WordOpenXML) and drop it in `%LOCALAPPDATA%\DraftVault\inbox\`; the agent ingests the inbox each pass. No IPC, no network.
 - Deploy via the MSI (registry `LoadBehavior=3` under `HKLM\Software\Microsoft\Office\<App>\Addins`). Needs signing.
@@ -45,7 +49,7 @@ Layers 1 and 2 bound loss to the last COM snapshot (up to ~5 min). Zero loss nee
 - Bytes reach the agent through an HTTPS loopback listener (`https://localhost:<port>`) with a cert the MSI trusts; plain HTTP from the add-in page is blocked as mixed content **[I]**.
 - No reliable before-close event for Word/Excel in Office.js **[I]**, so it doesn't actually beat Layer 2 on loss window. Advantage is central deployment through the M365 admin center and Mac/web support later.
 
-**Recommendation [I]:** ship Layers 1 and 2 in the pilot, measure real recoveries, then build the VSTO before-close hook (Option A) as the Enterprise feature. Skip Office.js unless a customer needs Mac.
+**Recommendation [I]:** if the out-of-process close hook works on a real box, no add-in is needed for Windows. If Office rejects the call, build Option A. Skip Office.js unless a customer needs Mac.
 
 ## PDFs
 Saved PDFs: covered by the watcher. Unsaved Acrobat Pro edits: Acrobat IAC (`AcroExch.PDDoc.Save` with copy flag) is the likely route **[W]**; not built. Reader has no automation API.
@@ -53,6 +57,6 @@ Saved PDFs: covered by the watcher. Unsaved Acrobat Pro edits: Acrobat IAC (`Acr
 ## Test plan for the first real Windows box
 1. `pip install .[windows]`, `draftvault run --verbose`.
 2. New Excel workbook, type data, wait 2 min, `draftvault list unsaved`: expect `<unsaved>\Excel\Book1.xlsx`.
-3. Open an existing Desktop .docx, edit, wait, close with "Don't Save", `draftvault versions <name>`, restore the com_snapshot version.
+3. Open an existing Desktop .docx, edit, immediately close with "Don't Save" (before any periodic snapshot), `draftvault versions <name>`: expect a `[closing]` version. Repeat in Excel and PowerPoint. This is the key test.
 4. Kill `EXCEL.EXE` mid-edit, confirm AutoRecover harvest picks up the `.xlsb`.
 5. 80 MB workbook: time `SaveCopyAs` UI stall.
