@@ -46,7 +46,7 @@ Copy new or changed files out of the known AutoRecover folders and `UnsavedFiles
 - Office.js: `Document.getFileAsync(Office.FileType.Compressed)` returns the whole document as OOXML bytes **[F]** for Word, PowerPoint and Excel document types **[F]**. With a shared runtime and `Office.addin.setStartupBehavior(load)` the add-in can load on open and snapshot on a timer **[W]**. Getting bytes to the local agent needs an HTTPS loopback endpoint with a trusted cert, because the add-in page is HTTPS **[I]**. Deployable centrally through the M365 admin center **[F]**.
 - VSTO/COM add-in (C#): in-process, hooks `DocumentBeforeClose` so we snapshot right before a "Don't Save" discards changes **[I]**. Most reliable for the headline feature, but VSTO is legacy tech and IT shops dislike COM add-ins that slow Office startup **[W]**.
 
-Recommendation **[I]**: ship A + B in the MVP, add a VSTO `BeforeClose` hook as the paid "zero-loss" tier once A is proven on real machines.
+Recommendation **[I]**: ship A + B in the MVP, plus an out-of-process before-close hook (the agent subscribes to Office's BeforeClose COM events, no add-in). If real-machine tests show Office rejects the copy call inside that event, fall back to a VSTO `BeforeClose` add-in as the paid "zero-loss" tier.
 
 **PDFs.** Saved PDFs are covered by the watcher. Unsaved Acrobat edits: Acrobat Pro exposes IAC/COM (`AcroExch.PDDoc.Save` with a copy flag) **[W]**, Reader does not. Treat unsaved PDF capture as out of scope for MVP.
 
