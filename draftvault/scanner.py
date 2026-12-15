@@ -85,6 +85,21 @@ class Scanner:
                         continue
                     yield full, st
 
+    def forget(self, path_keys) -> None:
+        """Drop files from the 'already backed up' cache so the next pass captures them again.
+
+        Called after retention removes a file's newest backup; without this the scanner
+        would keep treating the file as saved until its content changed.
+        """
+        for key in path_keys:
+            self._seen.pop(key, None)
+            self._pending.pop(key, None)
+
+    def resync(self) -> None:
+        """Forget every file whose backups are gone from the vault."""
+        backed_up = self.vault.latest_watch_signatures()
+        self.forget([k for k in self._seen if k not in backed_up])
+
     def scan_once(self) -> list[Version]:
         now = self.clock()
         captured: list[Version] = []
