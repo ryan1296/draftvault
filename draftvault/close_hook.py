@@ -61,12 +61,14 @@ class BeforeCloseHandler:
 
 class Win32CloseWatcher:
     """Attaches COM event sinks to running Office apps. Call attach() periodically (apps come
-    and go) and pump() often from the agent thread so callbacks are delivered."""
+    and go) and keep calling wait_for_messages() from the agent thread so callbacks are
+    delivered."""
 
     def __init__(self, handler: BeforeCloseHandler, provider: Win32OfficeProvider):
         self.handler = handler
         self.provider = provider
         self._sinks: dict[str, object] = {}
+        self._never = None  # unsignaled event handle, so the wait below has a handle to wait on
 
     def _sink_classes(self):
         handler = self.handler
@@ -112,7 +114,16 @@ class Win32CloseWatcher:
                 del self._sinks[key]  # app exited; drop the stale sink
         return len(self._sinks)
 
-    @staticmethod
-    def pump() -> None:
+    def wait_for_messages(self, timeout: float) -> None:
+        """Sleep until a window message (a COM event from Office) arrives or timeout passes,
+        then dispatch what's queued. The thread uses no CPU while it waits, instead of
+        waking up 20 times a second to poll."""
         import pythoncom
+        import win32event
+
+        if self._never is None:
+            self._never = win32event.CreateEvent(None, False, False, None)
+        pythoncom.PumpWaitingMessages()
+        win32event.MsgWaitForMultipleObjects([self._never], False, max(0, int(timeout * 1000)),
+                                             win32event.QS_ALLINPUT)
         pythoncom.PumpWaitingMessages()

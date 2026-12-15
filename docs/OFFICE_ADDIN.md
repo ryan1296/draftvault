@@ -31,7 +31,7 @@ Tested here: dirty/clean filtering, per-doc interval, busy retry, dedup, provide
 6. Agent must run in the user's session at medium integrity. If Office runs elevated, COM attach fails.
 
 ## Layer 3: catching the "Don't Save" click itself (built, `draftvault/close_hook.py`, unverified)
-The agent subscribes to `WorkbookBeforeClose`, `DocumentBeforeClose` and `PresentationBeforeClose` through COM events from outside Office (pywin32 `WithEvents`), so no add-in is installed. When one fires on a dirty document, it takes the same side copy as Layer 2 before the save prompt appears. The agent loop pumps COM messages every 50 ms so callbacks arrive. Event handling is tested here with fakes; whether Office allows the copy call from inside the callback is the top item on the Windows test plan **[U]**. If it doesn't, the add-in options below are the fallback.
+The agent subscribes to `WorkbookBeforeClose`, `DocumentBeforeClose` and `PresentationBeforeClose` through COM events from outside Office (pywin32 `WithEvents`), so no add-in is installed. When one fires on a dirty document, it takes the same side copy as Layer 2 before the save prompt appears. The agent loop sleeps in `MsgWaitForMultipleObjects` and dispatches COM messages the moment one arrives, so callbacks are prompt without polling; an idle agent wakes about once a second. Event handling is tested here with fakes; whether Office allows the copy call from inside the callback is the top item on the Windows test plan **[U]**. If it doesn't, the add-in options below are the fallback.
 
 Layer 2 also now walks the Running Object Table, so saved workbooks in a second Excel instance are covered. Never-saved workbooks in a second instance still aren't **[U]**.
 

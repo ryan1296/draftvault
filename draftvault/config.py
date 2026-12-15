@@ -78,6 +78,7 @@ class Config:
     close_hook_enabled: bool = True
     retention_interval_s: float = 900.0
     encrypt: bool = True
+    low_priority: bool = True
 
     def normalized_extensions(self) -> frozenset[str]:
         return frozenset(e.lower() if e.startswith(".") else "." + e.lower() for e in self.extensions)

@@ -1,13 +1,14 @@
 """Content-addressed, deduplicated version store with a SQLite index."""
 from __future__ import annotations
 
+import io
 import os
 import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable
+from typing import BinaryIO, Callable, Iterable
 
 from .crypto import Codec
 
@@ -91,23 +92,77 @@ class Vault:
     def _blob_path(self, digest: str) -> Path:
         return self.objects / digest[:2] / digest
 
-    def _put_blob(self, digest: str, data: bytes, now: float) -> None:
+    def _has_blob(self, digest: str) -> bool:
         row = self.db.execute("SELECT 1 FROM blobs WHERE hash=?", (digest,)).fetchone()
-        target = self._blob_path(digest)
-        if row and target.exists():
+        return bool(row) and self._blob_path(digest).exists()
+
+    def _put_blob(self, digest: str, src: BinaryIO, now: float) -> None:
+        """Stream src into the blob for digest. Raises FileReadError if src no longer hashes
+        to digest (the file changed between the hash pass and this one)."""
+        if self._has_blob(digest):
             return
-        encoded = self.codec.encode(data)
+        target = self._blob_path(digest)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".tmp")
-        with open(tmp, "wb") as fh:
-            fh.write(encoded)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, target)
+        try:
+            with open(tmp, "wb") as fh:
+                got, size, stored = self.codec.encode_stream(src, fh)
+                if got != digest:
+                    raise FileReadError("content changed while storing")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         self.db.execute(
             "INSERT OR REPLACE INTO blobs(hash,size,stored_size,created_at) VALUES (?,?,?,?)",
-            (digest, len(data), len(encoded), now),
+            (digest, size, stored, now),
         )
+
+    def _add_stream(
+        self,
+        path: str,
+        src: BinaryIO,
+        *,
+        mtime: float | None,
+        source: str,
+        app: str | None,
+        note: str | None,
+        now: float | None,
+        verify: Callable[[], None] | None = None,
+    ) -> Version | None:
+        """Two streaming passes over a seekable source: hash it (cheap, skips unchanged
+        content), then compress/encrypt only if the blob is new. Memory stays at a few
+        CHUNKs whatever the file size."""
+        if source not in SOURCES:
+            raise ValueError(f"Unknown source {source!r}")
+        now = time.time() if now is None else now
+        digest, size = self.codec.digest_stream(src)
+        latest = self.latest_for(path, source=source)
+        if latest and latest.hash == digest:
+            if mtime is not None and latest.mtime != mtime:
+                self.db.execute("UPDATE versions SET mtime=? WHERE id=?", (mtime, latest.id))
+            return None
+        fresh = not self._has_blob(digest)
+        self.db.execute("BEGIN")
+        try:
+            src.seek(0)
+            self._put_blob(digest, src, now)
+            cur = self.db.execute(
+                "INSERT INTO versions(path,path_key,hash,size,mtime,captured_at,source,app,note)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (path, path_key(path), digest, size, mtime, now, source, app, note),
+            )
+            if verify:
+                verify()  # last chance to reject (e.g. the file changed under us)
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            if fresh:  # don't leave a blob file the index no longer knows about
+                self._blob_path(digest).unlink(missing_ok=True)
+            raise
+        return self.get(cur.lastrowid)
 
     def add_bytes(
         self,
@@ -121,28 +176,9 @@ class Vault:
         now: float | None = None,
     ) -> Version | None:
         """Store a version. Returns None when identical to the latest version from this source."""
-        if source not in SOURCES:
-            raise ValueError(f"Unknown source {source!r}")
-        now = time.time() if now is None else now
-        digest = self.codec.digest(data)
-        latest = self.latest_for(path, source=source)
-        if latest and latest.hash == digest:
-            if mtime is not None and latest.mtime != mtime:
-                self.db.execute("UPDATE versions SET mtime=? WHERE id=?", (mtime, latest.id))
-            return None
-        self.db.execute("BEGIN")
-        try:
-            self._put_blob(digest, data, now)
-            cur = self.db.execute(
-                "INSERT INTO versions(path,path_key,hash,size,mtime,captured_at,source,app,note)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (path, path_key(path), digest, len(data), mtime, now, source, app, note),
-            )
-            self.db.execute("COMMIT")
-        except BaseException:
-            self.db.execute("ROLLBACK")
-            raise
-        return self.get(cur.lastrowid)
+        # BytesIO over bytes shares the buffer, so this adds no copy of data.
+        return self._add_stream(path, io.BytesIO(data), mtime=mtime, source=source, app=app,
+                                note=note, now=now)
 
     def add_file(
         self,
@@ -160,13 +196,14 @@ class Vault:
         for attempt in range(retries):
             try:
                 st = os.stat(path)
+
+                def unchanged() -> None:  # guard against the file changing mid-read
+                    if os.stat(path).st_mtime_ns != st.st_mtime_ns:
+                        raise FileReadError(f"{path} changed while reading")
+
                 with open(path, "rb") as fh:
-                    data = fh.read()
-                # Guard against the file changing mid-read.
-                if os.stat(path).st_mtime_ns != st.st_mtime_ns:
-                    raise FileReadError(f"{path} changed while reading")
-                return self.add_bytes(path, data, mtime=st.st_mtime, source=source, app=app,
-                                      note=note, now=now)
+                    return self._add_stream(path, fh, mtime=st.st_mtime, source=source, app=app,
+                                            note=note, now=now, verify=unchanged)
             except FileNotFoundError:
                 return None
             except OSError as exc:  # PermissionError = sharing violation on Windows
@@ -230,7 +267,10 @@ class Vault:
         v = self.get(version_id)
         if v is None:
             raise KeyError(f"No version {version_id}")
-        return self.codec.decode(self._blob_path(v.hash).read_bytes())
+        with open(self._blob_path(v.hash), "rb") as fh:
+            out = io.BytesIO()
+            self.codec.decode_stream(fh, out)
+            return out.getvalue()
 
     def restore(self, version_id: int, dest: str | os.PathLike | None = None,
                 overwrite: bool = False, recovered_dir: str | os.PathLike | None = None) -> Path:
@@ -238,7 +278,6 @@ class Vault:
         v = self.get(version_id)
         if v is None:
             raise KeyError(f"No version {version_id}")
-        data = self.read_version(version_id)
         if dest is None:
             stamp = datetime.fromtimestamp(v.captured_at).strftime("%Y-%m-%d %H%M%S")
             src = Path(v.path)
@@ -254,8 +293,13 @@ class Vault:
             raise FileExistsError(f"{dest} exists; pass overwrite=True to replace it")
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(dest.name + ".dvtmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, dest)
+        try:
+            with open(self._blob_path(v.hash), "rb") as src, open(tmp, "wb") as out:
+                self.codec.decode_stream(src, out)
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         return dest
 
     # ---- deletion / accounting -----------------------------------------------

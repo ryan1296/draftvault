@@ -23,6 +23,55 @@ def test_job_errors_do_not_kill_agent(cfg, vault, clock):
     agent.run_due()  # logged, not raised
 
 
+def test_heavy_jobs_run_in_background_mode_and_close_hooks_do_not(cfg, vault, clock, monkeypatch):
+    import contextlib
+
+    from draftvault import agent as agent_mod
+
+    state = {"bg": False, "seen": {}}
+
+    @contextlib.contextmanager
+    def fake_bg():
+        state["bg"] = True
+        yield
+        state["bg"] = False
+
+    monkeypatch.setattr(agent_mod, "background_mode", fake_bg)
+    a = Agent(cfg, vault, clock=clock)
+    from draftvault.agent import _Job
+    a.jobs.append(_Job("close_hooks", 60, lambda: state["seen"].__setitem__("hooks", state["bg"]),
+                       background=False))
+    a.jobs[0].fn = lambda: state["seen"].__setitem__("scan", state["bg"])
+    a.run_due()
+    assert state["seen"] == {"scan": True, "hooks": False}
+
+    cfg.low_priority = False
+    state["seen"].clear()
+    a.run_all_now()
+    assert state["seen"] == {"scan": False, "hooks": False}
+
+
+def test_run_forever_sleeps_in_watcher_wait_not_a_poll_loop(cfg, vault, clock, monkeypatch):
+    import threading
+
+    from draftvault import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "set_below_normal_priority", lambda: True)
+    stop = threading.Event()
+    waits = []
+
+    class Watcher:
+        def wait_for_messages(self, timeout):
+            waits.append(timeout)
+            if len(waits) >= 3:
+                stop.set()
+
+    a = Agent(cfg, vault, clock=clock)
+    a.close_watcher = Watcher()
+    a.run_forever(stop=stop, tick=1.0)
+    assert waits == [1.0, 1.0, 1.0]
+
+
 def test_file_that_loses_its_backup_is_captured_again(cfg, vault, clock):
     """If retention removes a file's only backup, the next scan must back it up again
     even though the file itself hasn't changed."""

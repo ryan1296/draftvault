@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import sys
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 IS_WINDOWS = sys.platform == "win32"
+
+log = logging.getLogger(__name__)
 
 POLICY_KEY = r"Software\Policies\DraftVault"
 
@@ -98,3 +102,41 @@ def dpapi_unprotect(data: bytes, entropy: bytes = b"DraftVault") -> bytes:
         return ctypes.string_at(out.pbData, out.cbData)
     finally:
         kernel32.LocalFree(out.pbData)
+
+
+# ---- process priority ---------------------------------------------------------
+
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+PROCESS_MODE_BACKGROUND_BEGIN = 0x00100000
+PROCESS_MODE_BACKGROUND_END = 0x00200000
+
+
+def _set_priority_class(flag: int) -> bool:
+    if not IS_WINDOWS:
+        return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    ok = bool(kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), flag))
+    if not ok:
+        log.debug("SetPriorityClass(0x%x) failed: %d", flag, ctypes.get_last_error())
+    return ok
+
+
+def set_below_normal_priority() -> bool:
+    """Let foreground apps win CPU contention. Close-event callbacks still run promptly
+    because they need almost no CPU."""
+    return _set_priority_class(BELOW_NORMAL_PRIORITY_CLASS)
+
+
+@contextmanager
+def background_mode() -> Iterator[None]:
+    """Windows background processing mode for the duration of a block: lowest CPU, disk
+    I/O and memory-page priority, so scans and backups yield to whatever the user is doing.
+    No-op elsewhere."""
+    entered = _set_priority_class(PROCESS_MODE_BACKGROUND_BEGIN)
+    try:
+        yield
+    finally:
+        if entered:
+            _set_priority_class(PROCESS_MODE_BACKGROUND_END)
