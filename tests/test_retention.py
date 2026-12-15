@@ -45,3 +45,41 @@ def test_size_cap_shared_blob_only_counts_once(vault):
     total = vault.total_stored_bytes()
     retention.enforce(vault, max_age_days=365, max_total_bytes=total, now=3)
     assert vault.stats()["versions"] == 2
+
+
+def test_size_cap_never_deletes_newest_copy_of_file_on_disk(vault, tmp_path, caplog):
+    """Reproduces the Dec 12 PC test bug: a cap below the size of current files used to
+    delete their only backups, silently."""
+    import logging
+    import os
+    a = tmp_path / "a.xlsx"
+    b = tmp_path / "b.docx"
+    a.write_bytes(os.urandom(20_000))
+    b.write_bytes(os.urandom(20_000))
+    vault.add_file(str(a), source="watch", now=1)
+    vault.add_file(str(b), source="watch", now=2)
+    cap = 10_000  # smaller than either file
+    with caplog.at_level(logging.WARNING, logger="draftvault.retention"):
+        rep = retention.enforce(vault, max_age_days=365, max_total_bytes=cap, now=3)
+    assert len(vault.versions_for(str(a))) == 1
+    assert len(vault.versions_for(str(b))) == 1
+    assert rep.evicted_for_size == 0
+    assert rep.protected_current == 2
+    assert rep.cap_unmet and rep.over_cap_bytes == vault.total_stored_bytes() - cap
+    assert "can't be met" in caplog.text
+
+
+def test_size_cap_still_evicts_old_versions_and_deleted_files(vault, tmp_path):
+    import os
+    live = tmp_path / "live.xlsx"
+    gone = tmp_path / "gone.docx"  # never created on disk: the user deleted it
+    old_live = os.urandom(20_000)
+    vault.add_bytes(str(live), old_live, now=1)
+    vault.add_bytes(str(gone), os.urandom(20_000), now=2)
+    live.write_bytes(os.urandom(20_000))
+    vault.add_file(str(live), source="watch", now=3)
+    rep = retention.enforce(vault, max_age_days=365, max_total_bytes=25_000, now=4)
+    assert rep.evicted_for_size == 2
+    assert [v.captured_at for v in vault.versions_for(str(live))] == [3]
+    assert vault.versions_for(str(gone)) == []
+    assert not rep.cap_unmet

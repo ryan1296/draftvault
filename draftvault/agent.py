@@ -96,6 +96,8 @@ class Agent:
                                 max_total_bytes=self.cfg.max_total_bytes,
                                 keep_latest=self.cfg.keep_latest, now=self.clock())
         if rep.aged_out or rep.evicted_for_size:
+            # Anything that lost its last backup gets captured again on the next scan.
+            self.scanner.resync()
             log.info("Retention: %d aged out, %d evicted for size, %d bytes freed",
                      rep.aged_out, rep.evicted_for_size, rep.bytes_freed)
         return rep
