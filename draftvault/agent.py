@@ -14,7 +14,7 @@ from .autorecover import AutoRecoverHarvester, default_sources
 from .config import Config
 from .crypto import Codec, KeyProtector, default_protector, load_or_create_key
 from .office_com import ComSnapshotter, OfficeProvider
-from .platform_win import IS_WINDOWS
+from .platform_win import IS_WINDOWS, background_mode, set_below_normal_priority
 from .scanner import Scanner
 from .store import Vault
 
@@ -44,6 +44,7 @@ class _Job:
     interval: float
     fn: Callable[[], object]
     next_at: float = 0.0
+    background: bool = True  # run in low-priority background mode (disk/CPU heavy work)
 
 
 @dataclass
@@ -78,7 +79,8 @@ class Agent:
                     from .close_hook import BeforeCloseHandler, Win32CloseWatcher
                     self.close_watcher = Win32CloseWatcher(
                         BeforeCloseHandler(self.vault, clock=self.clock), provider)  # type: ignore[arg-type]
-                    self.jobs.append(_Job("close_hooks", self.cfg.com_interval_s, self.close_watcher.attach))
+                    self.jobs.append(_Job("close_hooks", self.cfg.com_interval_s, self.close_watcher.attach,
+                                          background=False))
                 except Exception as exc:
                     log.warning("Close hooks disabled: %s", exc)
         self.jobs.append(_Job("retention", self.cfg.retention_interval_s, self.prune))
@@ -99,16 +101,31 @@ class Agent:
         return rep
 
     def run_due(self) -> dict[str, object]:
-        """Run every job whose time has come. Errors are logged, never fatal."""
+        """Run every job whose time has come. Errors are logged, never fatal. Heavy jobs run
+        together inside one background-mode block so the user's apps get priority."""
         now = self.clock()
+        due = [job for job in self.jobs if now >= job.next_at]
         results: dict[str, object] = {}
-        for job in self.jobs:
-            if now >= job.next_at:
-                try:
-                    results[job.name] = job.fn()
-                except Exception:
-                    log.exception("Job %s failed", job.name)
-                job.next_at = now + job.interval
+
+        def run(job: _Job) -> None:
+            try:
+                results[job.name] = job.fn()
+            except Exception:
+                log.exception("Job %s failed", job.name)
+            job.next_at = now + job.interval
+
+        heavy = [j for j in due if j.background]
+        if heavy:
+            if self.cfg.low_priority:
+                with background_mode():
+                    for job in heavy:
+                        run(job)
+            else:
+                for job in heavy:
+                    run(job)
+        for job in due:
+            if not job.background:
+                run(job)
         return results
 
     def run_all_now(self) -> dict[str, object]:
@@ -118,16 +135,16 @@ class Agent:
 
     def run_forever(self, stop: threading.Event | None = None, tick: float = 1.0) -> None:
         stop = stop or threading.Event()
+        if self.cfg.low_priority:
+            set_below_normal_priority()
         log.info("DraftVault agent started; watching %s", ", ".join(self.cfg.watch_dirs))
-        pump = getattr(self.close_watcher, "pump", None)
+        # Close events only arrive while we dispatch COM messages; the watcher's wait sleeps
+        # until one arrives (or tick passes), so an idle agent wakes about once a second.
+        wait = getattr(self.close_watcher, "wait_for_messages", None)
         while not stop.is_set():
             self.run_due()
-            if pump is None:
+            if wait is None:
                 stop.wait(tick)
-                continue
-            # Close events only arrive while we pump COM messages, so pump in short slices.
-            end = time.monotonic() + tick
-            while not stop.is_set() and time.monotonic() < end:
-                pump()
-                stop.wait(0.05)
+            else:
+                wait(tick)
         log.info("DraftVault agent stopped")
